@@ -145,6 +145,24 @@ make -j
 ctest --output-on-failure
 ```
 
+### Which build is this
+
+Every build is stamped with the project version and the git commit it was
+built from, read on each build (so a `git pull` followed by a build is
+enough):
+
+```bash
+./build/songc --version      # songc 1.0.0 (db5d9eb, 2026-11-26)
+```
+
+A program linking `libsong` gets the same from `song::build_info()`
+(`version`, `commit`, `date`, `dirty`) and `song::build_string()`
+(`song/build_info.hpp`, also in `song.hpp`). `-dirty` after the commit means
+tracked files differed from it. What it does not do: a build outside a git
+checkout reports `1.0.0 (no git commit)`, the version number is not bumped
+per change (the commit is what tells two builds apart), and the Python and
+Rust runtimes carry no stamp.
+
 ## Quick Start
 
 ### 1. Define a Service (calculator.song)

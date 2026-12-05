@@ -7,6 +7,7 @@
 #include "python_codegen.hpp"
 #include "rust_codegen.hpp"
 #include "scaffold.hpp"
+#include <song/build_info.hpp>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -46,6 +47,7 @@ static void print_usage(const char* program) {
     std::cerr << "  --split             Generate separate files (C++ only)\n";
     std::cerr << "  --scaffold          Generate implementation skeleton (C++ only)\n";
     std::cerr << "                      Creates new file or appends sync report to existing\n";
+    std::cerr << "  --version           Print the version and the git commit songc was built from\n";
     std::cerr << "  -h, --help          Show this help\n";
     std::cerr << "\nC++ Output:\n";
     std::cerr << "  Single mode: <name>.hpp (all-in-one header)\n";
@@ -69,6 +71,11 @@ int main(int argc, char** argv) {
 
         if (arg == "-h" || arg == "--help") {
             print_usage(argv[0]);
+            return 0;
+        }
+
+        if (arg == "--version") {
+            std::cout << "songc " << song::build_string() << "\n";
             return 0;
         }
 

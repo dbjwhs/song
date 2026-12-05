@@ -21,3 +21,4 @@
 #include "subscription.hpp"
 #include "error.hpp"
 #include "logging.hpp"
+#include "build_info.hpp"

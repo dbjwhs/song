@@ -41,6 +41,7 @@ ctest --test-dir build -R sing_
 ./build/songc foo.song -o outdir --scaffold    # implementation skeleton; re-run appends a sync report
 ./build/songc foo.song -o outdir --lang python # Python client proxy
 ./build/songc foo.song -o outdir --lang rust   # Rust module <namespace>.rs: proxy, service trait, dispatch
+./build/songc --version                        # songc 1.0.0 (<commit>, <date>): what this build was made from
 
 # Python client library (tests spawn the built C++ TCP calculator service, so build first)
 cd python && python -m unittest discover tests
@@ -80,6 +81,7 @@ Notes on running tests:
 ### Layout
 
 - `include/song/`, `src/`: `libsong`, the runtime. `song.hpp` is the umbrella header.
+- `cmake/build_info.cmake`: run on every build by the `song_build_info` target; writes `build/generated/song_build_info.inc` (project version, short git commit, commit date, dirty flag) only when it changed. `src/build_info.cpp` is compiled into both `libsong` and `songc`: `song::build_info()`, `song::build_string()`, `songc --version`.
 - `compiler/`: `songc`. Pipeline is `lexer -> parser (ast.hpp) -> resolver -> codegen`, with four back ends: `codegen.cpp` (C++), `python_codegen.cpp`, `rust_codegen.cpp`, `scaffold.cpp` (implementation skeleton plus sync report against an existing file).
 - `test/`: all unit tests, linked into one `song_tests` binary. It compiles the `compiler/*.cpp` sources directly (minus `main.cpp`), so compiler internals are testable without going through the CLI.
 - `sing/`: integration projects (`ipc/` over pipes, `network/` over TCP). Each has a `.song` file, the generated header, a service executable, and a gtest binary named `sing_<kind>_<project>_test`.

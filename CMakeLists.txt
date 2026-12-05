@@ -16,8 +16,24 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(-O3 -march=native -flto)
 endif()
 
+# The build stamp: the project version and this checkout's git commit, read
+# on every build (not at configure time, which a `git pull` does not rerun)
+# and written only when it changed. song::build_info() and `songc --version`
+# report it.
+set(SONG_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_custom_target(song_build_info
+    COMMAND ${CMAKE_COMMAND}
+        -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
+        -DOUT=${SONG_GENERATED_DIR}/song_build_info.inc
+        -DVERSION=${PROJECT_VERSION}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_info.cmake
+    BYPRODUCTS ${SONG_GENERATED_DIR}/song_build_info.inc
+    COMMENT "song build stamp"
+    VERBATIM)
+
 # Runtime library
 add_library(song STATIC
+    src/build_info.cpp
     src/buffer.cpp
     src/pipe.cpp
     src/wire.cpp
@@ -34,6 +50,8 @@ add_library(song STATIC
     src/logging.cpp
 )
 target_include_directories(song PUBLIC include)
+target_include_directories(song PRIVATE ${SONG_GENERATED_DIR})
+add_dependencies(song song_build_info)
 
 # Link dns_sd on macOS for mDNS/Bonjour support
 if(APPLE)
@@ -84,7 +102,11 @@ add_executable(songc
     compiler/lexer.cpp
     compiler/parser.cpp
     compiler/resolver.cpp
+    src/build_info.cpp
 )
+# songc does not link the runtime; it compiles the stamp in for --version.
+target_include_directories(songc PRIVATE include ${SONG_GENERATED_DIR})
+add_dependencies(songc song_build_info)
 
 # Tests, examples, integration tests, and fuzz harnesses assume top-level
 # context (CMAKE_SOURCE_DIR paths, gtest fetch, enable_testing). Consumers

@@ -58,6 +58,7 @@ add_executable(song_tests
     tls_test.cpp
     stream_test.cpp
     version_test.cpp
+    build_info_test.cpp
     gap_tests.cpp
     prop_notify_test.cpp
     fanout_test.cpp
@@ -93,3 +94,8 @@ target_compile_definitions(song_tests PRIVATE
 gtest_discover_tests(song_tests
     PROPERTIES RESOURCE_LOCK network_ports
 )
+
+# songc reports what it was built from.
+add_test(NAME songc_version COMMAND songc --version)
+set_tests_properties(songc_version PROPERTIES
+    PASS_REGULAR_EXPRESSION "^songc [0-9]+\\.[0-9]+\\.[0-9]+ \\(")
