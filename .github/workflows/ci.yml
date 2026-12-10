@@ -9,6 +9,9 @@ jobs:
   # macOS: clang, Bonjour is built in -- discovery tests run for real.
   macos:
     runs-on: macos-latest
+    # A whole run is about four minutes. A stuck test must not hold a runner
+    # for GitHub's six hour default.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -24,6 +27,7 @@ jobs:
   # daemon means the discovery tests run for REAL here, not skip.
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain + mDNS stack
@@ -48,3 +52,8 @@ jobs:
         run: cmake --build build -j
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: mDNS state after a failure (what Avahi has, what the daemon said)
+        if: failure()
+        run: |
+          avahi-browse --all --terminate --resolve --parsable || true
+          sudo journalctl -u avahi-daemon --no-pager -n 200 || true

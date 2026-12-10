@@ -30,10 +30,12 @@ target_include_directories(sing_network_discovery_test PRIVATE
 add_dependencies(sing_network_discovery_test sing_network_discovery_service)
 
 # Register tests with CTest
-# RESOURCE_LOCK prevents parallel execution with other network tests
+# RESOURCE_LOCK prevents parallel execution with other network tests.
+# TIMEOUT: each of these takes about a second; a minute means it is stuck, and
+# ctest's default of 25 minutes is far too patient for that.
 gtest_discover_tests(sing_network_discovery_test
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    PROPERTIES RESOURCE_LOCK network_ports
+    PROPERTIES RESOURCE_LOCK network_ports TIMEOUT 60
 )
 
 # Client executable

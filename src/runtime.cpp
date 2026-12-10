@@ -634,6 +634,16 @@ void ServiceRuntime::run_tcp_discoverable(TcpListener& listener,
         std::cerr << "[" << name << "] Registered on mDNS as "
                   << Discovery::make_service_type(type) << " port "
                   << listener.bound_port() << std::endl;
+    } else {
+        // Say so: the service still serves its port, but nobody can find it
+        // by name, and silence here made that look like a discovery bug.
+        std::cerr << "[" << name << "] NOT registered on mDNS as "
+                  << Discovery::make_service_type(type) << " port "
+                  << listener.bound_port()
+                  << (discovery && discovery->is_available()
+                          ? " (registration failed or timed out)"
+                          : " (no mDNS stack available)")
+                  << std::endl;
     }
 
     // Deregister cleanly on termination signals. accept() polls with a finite

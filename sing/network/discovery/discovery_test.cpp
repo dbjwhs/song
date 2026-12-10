@@ -7,9 +7,17 @@
 #include <filesystem>
 #include <thread>
 #include <chrono>
+#include <atomic>
 #include <csignal>
+#include <fcntl.h>
+#include <fstream>
+#include <iostream>
+#include <optional>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 using namespace song;
 using namespace song::calculator;
@@ -31,6 +39,94 @@ static std::string get_service_path() {
 
     return (base / "sing" / "network" / "discovery" / "sing_network_discovery_service").string();
 }
+
+// A forked discovery service that cannot outlive the test that started it.
+//
+// The service used to be stopped by a plain call at the end of the test, and
+// it inherited the test's stdout and stderr. When a connect() threw, the stop
+// was skipped, the service lived on holding ctest's output pipe, and ctest
+// waited on that pipe until the CI job hit its six hour limit: a failure with
+// no message at all. So:
+//   - the destructor stops the service, whatever path leaves the scope;
+//   - its output goes to a file, never to ctest's pipe, and is printed when
+//     the service stops (ctest shows it only for a failing test);
+//   - SIGTERM gets five seconds, then SIGKILL, so a service that ignores the
+//     signal cannot hang the test either;
+//   - on Linux the kernel kills it if the test process dies first.
+class ForkedService {
+public:
+    ForkedService(const std::string& path, const std::string& name,
+                   std::chrono::milliseconds settle) {
+        static std::atomic<int> counter{0};
+        log_path_ = "discovery_service_" + name + "_" +
+                    std::to_string(::getpid()) + "_" +
+                    std::to_string(counter++) + ".log";
+        pid_ = fork();
+        if (pid_ == 0) {
+            // Child: async-signal-safe calls only until exec.
+#ifdef __linux__
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+            int out = open(log_path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            int in = open("/dev/null", O_RDONLY);
+            if (out >= 0) {
+                dup2(out, STDOUT_FILENO);
+                dup2(out, STDERR_FILENO);
+            }
+            if (in >= 0) {
+                dup2(in, STDIN_FILENO);
+            }
+            execl(path.c_str(), path.c_str(), name.c_str(), nullptr);
+            _exit(1);  // exec failed
+        }
+        // Parent: give the service time to bind and register with mDNS.
+        std::this_thread::sleep_for(settle);
+    }
+
+    ~ForkedService() { stop(); }
+
+    ForkedService(const ForkedService&) = delete;
+    ForkedService& operator=(const ForkedService&) = delete;
+
+    // Stops the service and prints what it logged. True when it exited on
+    // SIGTERM (the clean path that deregisters from mDNS), false when it had
+    // to be killed or was never started. Safe to call twice.
+    bool stop() {
+        if (pid_ <= 0) {
+            return stopped_clean_;
+        }
+        kill(pid_, SIGTERM);
+        int status = 0;
+        bool reaped = false;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (waitpid(pid_, &status, WNOHANG) == pid_) {
+                reaped = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (!reaped) {
+            kill(pid_, SIGKILL);
+            waitpid(pid_, &status, 0);
+        }
+        pid_ = -1;
+        stopped_clean_ = reaped;
+
+        std::ifstream log(log_path_);
+        std::cerr << "--- " << log_path_
+                  << (reaped ? "" : " (ignored SIGTERM for 5 s, killed)")
+                  << " ---\n" << log.rdbuf() << "--- end ---" << std::endl;
+        log.close();
+        std::remove(log_path_.c_str());
+        return stopped_clean_;
+    }
+
+private:
+    pid_t pid_ = -1;
+    bool stopped_clean_ = false;
+    std::string log_path_;
+};
 
 class DiscoveryTest : public ::testing::Test {
 protected:
@@ -61,16 +157,9 @@ protected:
         // match what connect() browses for, so the service, the local
         // registration, and every connect() all use instance_name_.
         instance_name_ = "calc" + std::to_string(::getpid());
-        server_pid_ = fork();
-        if (server_pid_ == 0) {
-            // Child process: exec the service
-            execl(path.c_str(), path.c_str(), instance_name_.c_str(), nullptr);
-            _exit(1);  // exec failed
-        }
-
-        // Parent: wait for server to start and register with mDNS
-        // mDNS registration can take a moment
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // Start the service and wait for it to register with mDNS, which can
+        // take a moment.
+        server_.emplace(path, instance_name_, std::chrono::milliseconds(500));
 
         // Register as discoverable service
         mgr_.register_discoverable_service(instance_name_, "testcalc", 1);
@@ -78,16 +167,10 @@ protected:
 
     void TearDown() override {
         conn_.reset();
-
-        // Kill the server process
-        if (server_pid_ > 0) {
-            kill(server_pid_, SIGTERM);
-            int status;
-            waitpid(server_pid_, &status, 0);
-        }
+        server_.reset();  // stops the service
     }
 
-    pid_t server_pid_ = -1;
+    std::optional<ForkedService> server_;
     std::string instance_name_;
     ServiceManager mgr_;
     std::unique_ptr<ServiceConnection> conn_;
@@ -146,39 +229,28 @@ TEST(DiscoveryRestart, ResolvesLiveServiceAfterSameNameRestart) {
         GTEST_SKIP() << "Discovery service binary not built at " << path;
     }
 
-    auto start_service = [&]() -> pid_t {
-        pid_t pid = fork();
-        if (pid == 0) {
-            execl(path.c_str(), path.c_str(), "calcrestart", nullptr);
-            _exit(1);
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(700));
-        return pid;
-    };
-    auto stop_service = [](pid_t pid) {
-        kill(pid, SIGTERM);   // clean deregister via runtime's signal handler
-        int status;
-        waitpid(pid, &status, 0);
-    };
+    const auto settle = std::chrono::milliseconds(700);
 
     // First instance: register, resolve, use.
-    pid_t p1 = start_service();
+    ForkedService first(path, "calcrestart", settle);
     {
         ServiceManager mgr;
         mgr.register_discoverable_service("calcrestart", "testcalc", 1);
         auto conn = std::make_unique<ServiceConnection>(mgr.connect("calcrestart"));
         EXPECT_EQ(CalculatorProxy(*conn).add(1, 1), 2);
     }
-    stop_service(p1);  // its record must be gone after this
+    // Clean deregister via runtime's signal handler: its record must be gone
+    // after this.
+    EXPECT_TRUE(first.stop()) << "the first service did not exit on SIGTERM";
 
     // Same-name restart on a fresh ephemeral port. The peer must resolve THIS
     // live instance, not the stale one -- a successful RPC proves it.
-    pid_t p2 = start_service();
+    ForkedService second(path, "calcrestart", settle);
     {
         ServiceManager mgr;
         mgr.register_discoverable_service("calcrestart", "testcalc", 1);
         auto conn = std::make_unique<ServiceConnection>(mgr.connect("calcrestart"));
         EXPECT_EQ(CalculatorProxy(*conn).add(2, 3), 5);
     }
-    stop_service(p2);
+    EXPECT_TRUE(second.stop()) << "the second service did not exit on SIGTERM";
 }
