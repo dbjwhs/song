@@ -6,8 +6,16 @@
 #include "song/discovery.hpp"
 #include <algorithm>
 #include <chrono>
+#include <thread>
 
 namespace song {
+
+namespace {
+// How long connect() keeps re-resolving a discovered name whose mDNS answer
+// refuses the connection. Covers the one second a goodbye record lingers plus
+// the second a restarted service needs to announce itself.
+constexpr int kStaleRecordRetryMs = 3000;
+}  // namespace
 
 ServiceManager::~ServiceManager() {
     stop_monitor();
@@ -225,17 +233,22 @@ ServiceConnection ServiceManager::connect(std::string_view name) {
         auto discovery = create_discovery();
         bool mdns_available = discovery && discovery->is_available();
 
-        if (mdns_available) {
+        bool from_mdns = false;
+        auto resolve_mdns = [&]() {
             auto found = discovery->discover_one(
                 std::string(name),
                 entry->service_type,
                 std::chrono::milliseconds(3000)
             );
-
             if (found) {
                 host = found->host;
                 port = found->port;
             }
+            return found.has_value();
+        };
+
+        if (mdns_available) {
+            from_mdns = resolve_mdns();
         }
 
         // If mDNS failed or unavailable, try registry
@@ -258,9 +271,32 @@ ServiceConnection ServiceManager::connect(std::string_view name) {
             throw ServiceError("Service not found: " + std::string(name));
         }
 
-        // Connect to discovered service via TCP
+        // Connect to discovered service via TCP.
+        //
+        // An mDNS answer can be stale. When a service stops, its goodbye
+        // record stays in a resolver's cache for one second (RFC 6762, 10.1),
+        // and a same-name service that restarts needs about a second to
+        // probe and announce its new port. In that window the name resolves
+        // to the dead instance and the connect is refused. So a failed
+        // connect to an mDNS answer is not final: resolve again and retry,
+        // for a bounded time, before giving up with the last error.
         auto tcp = std::make_unique<TcpTransport>();
-        tcp->connect(host, port, 5000);
+        const auto retry_until = std::chrono::steady_clock::now() +
+                                 std::chrono::milliseconds(kStaleRecordRetryMs);
+        for (;;) {
+            try {
+                tcp->connect(host, port, 5000);
+                break;
+            } catch (...) {
+                if (!from_mdns ||
+                    std::chrono::steady_clock::now() >= retry_until) {
+                    throw;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            resolve_mdns();  // keeps the previous answer when nothing resolves
+            tcp = std::make_unique<TcpTransport>();
+        }
 
         ServiceConnection conn(std::move(tcp));
         conn.init_handshake();
