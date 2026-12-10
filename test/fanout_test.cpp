@@ -40,7 +40,9 @@ TEST(SubscriptionRegistryTest, SubscribeAndNotify) {
     TcpTransport client;
     client.connect("127.0.0.1", port, 5000);
 
-    EXPECT_EQ(reg.total_subscriptions(), 0u);  // Not yet subscribed (server thread races)
+    // No check of total_subscriptions() here: the server thread subscribes as
+    // soon as accept() returns, which can be before or after this line. An
+    // EXPECT of 0 at this point failed on a loaded macOS runner.
 
     // Client receives the notification
     Buffer msg;
