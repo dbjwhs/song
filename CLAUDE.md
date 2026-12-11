@@ -41,7 +41,7 @@ ctest --test-dir build -R sing_
 ./build/songc foo.song -o outdir --scaffold    # implementation skeleton; re-run appends a sync report
 ./build/songc foo.song -o outdir --lang python # Python client proxy
 ./build/songc foo.song -o outdir --lang rust   # Rust module <namespace>.rs: proxy, service trait, dispatch
-./build/songc --version                        # songc 1.0.0 (<commit>, <date>): what this build was made from
+./build/songc --version                        # songc 1.0.1 (<commit>, <date>): what this build was made from
 
 # Python client library (tests spawn the built C++ TCP calculator service, so build first)
 cd python && python -m unittest discover tests

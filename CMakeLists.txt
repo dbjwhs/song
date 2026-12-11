@@ -2,7 +2,7 @@
 # Copyright (c) 2026 dbjwhs
 
 cmake_minimum_required(VERSION 3.16)
-project(song VERSION 1.0.0 LANGUAGES CXX)
+project(song VERSION 1.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
